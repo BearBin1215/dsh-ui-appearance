@@ -684,16 +684,15 @@ export class AppearanceApplier {
     } else {
       document.documentElement.removeAttribute('data-dsw-has-bg')
     }
-    if (typeof value.surfaceAlpha === 'number' && value.surfaceAlpha < 1) {
+    const translucentSurface = typeof value.surfaceAlpha === 'number' && value.surfaceAlpha < 1
+    if (translucentSurface) {
       document.documentElement.setAttribute('data-dsw-translucent-surface', '')
     } else {
       document.documentElement.removeAttribute('data-dsw-translucent-surface')
     }
     // Both attributes mark the cases where DSH's composer-seat mask
     // (a gradient to --dsw-alias-bg-base) no longer hides scrolled transcript.
-    this.composerCutoff.setActive(
-      hasMedia || (typeof value.surfaceAlpha === 'number' && value.surfaceAlpha < 1),
-    )
+    this.composerCutoff.setActive(hasMedia || translucentSurface)
     const effectiveSidebarAlpha = typeof value.sidebarAlpha === 'number'
       ? value.sidebarAlpha
       : (value.sidebarOpaque ? 1 : value.surfaceAlpha)

@@ -453,12 +453,6 @@ async function readStyles(page: Page, selector: string, pseudo?: string) {
   )
 }
 
-async function waitForFrames(page: Page): Promise<void> {
-  await page.evaluate(() => new Promise<void>((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  }))
-}
-
 describe('Chromium CSS & contrast regressions', () => {
   let browser: Browser
   let page: Page
@@ -1088,8 +1082,6 @@ describe('Chromium CSS & contrast regressions', () => {
       'light',
       CUTOFF_FIXTURE_HTML,
     )
-    await waitForFrames(page)
-
     const readCutoff = async () => page.evaluate(() => {
       const row = (index: number) => document.querySelector<HTMLElement>(`[data-row="${index}"]`)
       const bubble = document.querySelector<HTMLElement>('[data-test-bubble]')
@@ -1107,6 +1099,14 @@ describe('Chromium CSS & contrast regressions', () => {
         dockBackground: getComputedStyle(dock).backgroundColor,
       }
     })
+    const waitForBubbleMask = (masked: boolean) => page.waitForFunction(
+      (wantMasked) => {
+        const bubble = document.querySelector<HTMLElement>('[data-test-bubble]')
+        return bubble !== null && (getComputedStyle(bubble).maskImage !== 'none') === wantMasked
+      },
+      masked,
+    )
+    await waitForBubbleMask(true)
 
     // At scrollTop 0 the 100px seat starts at y=300: row 4 ends above it,
     // row 5 straddles the fade band, and rows 6+ are hidden. Row 5 wraps a
@@ -1131,11 +1131,9 @@ describe('Chromium CSS & contrast regressions', () => {
       if (!scroller) throw new Error('Missing scroller')
       scroller.scrollTop = scroller.scrollHeight
     })
-    await page.waitForTimeout(50)
-    await waitForFrames(page)
+    await waitForBubbleMask(false)
     cutoff = await readCutoff()
-    expect(cutoff.row5).toBe('none')
-    expect(cutoff.row7).toBe('none')
+    expect(cutoff.row6).toBe('none')
     expect(cutoff.bubble).toBe('none')
 
     // Scrolling back up re-applies the cutoff.
@@ -1144,10 +1142,9 @@ describe('Chromium CSS & contrast regressions', () => {
       if (!scroller) throw new Error('Missing scroller')
       scroller.scrollTop = 0
     })
-    await page.waitForTimeout(50)
-    await waitForFrames(page)
+    await waitForBubbleMask(true)
     cutoff = await readCutoff()
-    expect(cutoff.row5).toBe('none')
+    expect(cutoff.row6).toContain('linear-gradient')
     expect(cutoff.bubble).toContain('linear-gradient')
 
     // The plugin master switch retracts the cutoff as well.
@@ -1157,9 +1154,9 @@ describe('Chromium CSS & contrast regressions', () => {
       if (!settings) throw new Error('Missing active settings')
       win.__activeApplier__?.apply({ ...settings, enabled: false })
     })
-    await waitForFrames(page)
+    await waitForBubbleMask(false)
     cutoff = await readCutoff()
-    expect(cutoff.row5).toBe('none')
+    expect(cutoff.row6).toBe('none')
     expect(cutoff.bubble).toBe('none')
 
     // Wallpaper media takes the same path: the host token is transparent
@@ -1171,9 +1168,9 @@ describe('Chromium CSS & contrast regressions', () => {
       'light',
       CUTOFF_FIXTURE_HTML,
     )
-    await waitForFrames(page)
+    await waitForBubbleMask(true)
     cutoff = await readCutoff()
-    expect(cutoff.row5).toBe('none')
+    expect(cutoff.row6).toContain('linear-gradient')
     expect(cutoff.bubble).toContain('linear-gradient')
     expect(cutoff.seatBackground).toBe('rgba(0, 0, 0, 0)')
     expect(cutoff.dockBackground).toBe('rgba(0, 0, 0, 0)')
@@ -1187,17 +1184,17 @@ describe('Chromium CSS & contrast regressions', () => {
       'dark',
       CUTOFF_FIXTURE_HTML,
     )
-    await waitForFrames(page)
+    await waitForBubbleMask(true)
     cutoff = await readCutoff()
     expect(cutoff.bubble).toContain('linear-gradient')
     expect(cutoff.seatBackground).toBe('rgba(0, 0, 0, 0)')
 
     // Stock opaque mode keeps the host's own mask and adds no inline masks.
     await renderFixture(page, applierBundleCode, full(), 'light', CUTOFF_FIXTURE_HTML)
-    await waitForFrames(page)
+    await waitForBubbleMask(false)
     cutoff = await readCutoff()
     expect(cutoff.bubble).toBe('none')
-    expect(cutoff.row5).toBe('none')
+    expect(cutoff.row6).toBe('none')
   })
 
 })

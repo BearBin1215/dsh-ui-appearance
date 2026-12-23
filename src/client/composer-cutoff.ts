@@ -7,27 +7,21 @@
  * (wallpaper/video) or translucent (`surfaceAlpha < 1`), the mask disappears
  * and chat text shows through the seat and its statistics dock. Masking the
  * chat flow itself would create a Backdrop Root for every glass bubble/code
- * block underneath it, so this runtime masks only the smallest paint pieces
- * intersecting the cutoff band; elements with backdrop-filter descendants are
- * descended into instead of masked as a whole.
+ * block underneath it, so this runtime recurses to the smallest paint
+ * elements and masks a glass surface directly when reached: an element's own
+ * mask does not isolate its own backdrop-filter, while masking an ancestor
+ * would.
  */
 import { HOST_SELECTORS } from './host-selectors.ts'
 
-/** A mask that hides an element completely (same representation as the fade end). */
+/** Fully transparent mask for elements behind the cutoff. Exported for unit tests. */
 export const CUTOFF_FULLY_HIDDEN_MASK =
   'linear-gradient(rgba(0, 0, 0, 0) 0px, rgba(0, 0, 0, 0) 100%)'
 
 const MAX_FADE_PX = 24
 const MIN_FADE_PX = 8
-const ANCHOR_SELECTOR =
-  ':is([data-conversation-scroll], [data-conversation-content], [data-composer-seat], [data-chat-flow])'
-
-export interface CutoffBox {
-  top: number
-  bottom: number
-  width: number
-  height: number
-}
+const CHILD_SCAN_THRESHOLD = 24
+const ANCHOR_SELECTOR = `:is(${HOST_SELECTORS.conversationScroll}, ${HOST_SELECTORS.conversationContent}, ${HOST_SELECTORS.composerSeat}, ${HOST_SELECTORS.chatFlow})`
 
 interface CutoffTarget {
   scroller: HTMLElement
@@ -46,7 +40,6 @@ interface MarkRecord {
 }
 
 interface WalkContext {
-  seat: HTMLElement
   fadeStart: number
   fadeEnd: number
   limitBottom: number
@@ -56,14 +49,13 @@ interface WalkContext {
 export interface ComposerCutoffHandle {
   /** Arm the cutoff (background media or translucent surfaces) or restore stock. */
   setActive(active: boolean): void
-  /** Recompute synchronously; mostly useful for tests and after layout changes. */
-  syncNow(): void
   dispose(): void
 }
 
 /**
  * Height of the fade band at the seat's top edge. Keeps the band inside the
  * host's 36px seat mask and scales down on short composer seats.
+ * Exported for unit tests.
  * @param seatHeight - measured composer-seat height in CSS pixels.
  * @returns fade band height in CSS pixels, or 0 when the seat is not measurable.
  */
@@ -74,13 +66,14 @@ export function cutoffFadePx(seatHeight: number): number {
 
 /**
  * Compute the mask for an element intersecting the cutoff band.
+ * Exported for unit tests.
  * @param rect - element border box in viewport coordinates.
  * @param fadeStart - viewport y where the transcript starts fading.
  * @param fadeEnd - viewport y where the transcript is fully hidden.
  * @returns a CSS mask-image value, or null when the element is entirely above the band.
  */
 export function cutoffMask(
-  rect: Pick<CutoffBox, 'top' | 'bottom'>,
+  rect: { top: number; bottom: number },
   fadeStart: number,
   fadeEnd: number,
 ): string | null {
@@ -101,8 +94,9 @@ export function cutoffMask(
 /**
  * Find conversation scrollports whose chat flow currently needs cutting.
  * Hero and settling phases have no scrolled transcript behind the composer.
+ * Exported for unit tests.
  * @param doc - document to query.
- * @returns visible (not phase-excluded) flow / seat / scroller triples.
+ * @returns candidate (non-hero, non-settling) flow / seat / scroller triples.
  */
 export function findCutoffTargets(doc: Document): CutoffTarget[] {
   const targets: CutoffTarget[] = []
@@ -134,8 +128,7 @@ function hasDirectText(el: Element): boolean {
   return false
 }
 
-function hasOwnPaint(cs: CSSStyleDeclaration | null): boolean {
-  if (!cs) return false
+function hasOwnPaint(cs: CSSStyleDeclaration): boolean {
   if (cs.backgroundImage && cs.backgroundImage !== 'none') return true
   if (cs.backgroundColor && cs.backgroundColor !== 'transparent' && cs.backgroundColor !== 'rgba(0, 0, 0, 0)') return true
   const backdrop = cs.backdropFilter
@@ -149,25 +142,17 @@ function hasOwnPaint(cs: CSSStyleDeclaration | null): boolean {
 }
 
 function matchesGlass(el: Element): boolean {
-  try {
-    return el.matches(HOST_SELECTORS.glassSurfaces)
-  } catch {
-    return false
-  }
+  return el.matches(HOST_SELECTORS.glassSurfaces)
 }
 
 function hasGlassDescendant(el: Element): boolean {
-  try {
-    return el.querySelector(HOST_SELECTORS.glassSurfaces) !== null
-  } catch {
-    return false
-  }
+  return el.querySelector(HOST_SELECTORS.glassSurfaces) !== null
 }
 
 /**
  * Create the transcript cutoff runtime for one document.
  * @param doc - document whose conversation views should be watched.
- * @returns a handle that can arm, sync, and dispose the runtime.
+ * @returns a handle that can arm or dispose of the runtime.
  */
 export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
   const win = doc.defaultView
@@ -205,24 +190,17 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
 
   const restoreMark = (el: Element): void => {
     const record = marks.get(el)
-    if (!record) {
-      marked.delete(el)
-      return
-    }
+    if (!record) return
     const style = (el as Element & { style?: CSSStyleDeclaration }).style
-    try {
-      if (style) {
-        if (style.getPropertyValue('mask-image') === record.writtenMask) {
-          if (record.beforeMask) style.setProperty('mask-image', record.beforeMask, record.beforeMaskPriority)
-          else style.removeProperty('mask-image')
-        }
-        if (style.getPropertyValue('-webkit-mask-image') === record.writtenWebkit) {
-          if (record.beforeWebkit) style.setProperty('-webkit-mask-image', record.beforeWebkit, record.beforeWebkitPriority)
-          else style.removeProperty('-webkit-mask-image')
-        }
+    if (style) {
+      if (style.getPropertyValue('mask-image') === record.writtenMask) {
+        if (record.beforeMask) style.setProperty('mask-image', record.beforeMask, record.beforeMaskPriority)
+        else style.removeProperty('mask-image')
       }
-    } catch {
-      /* A detached or exotic element cannot be restored; nothing else to do. */
+      if (style.getPropertyValue('-webkit-mask-image') === record.writtenWebkit) {
+        if (record.beforeWebkit) style.setProperty('-webkit-mask-image', record.beforeWebkit, record.beforeWebkitPriority)
+        else style.removeProperty('-webkit-mask-image')
+      }
     }
     marks.delete(el)
     marked.delete(el)
@@ -248,17 +226,13 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
       }
       marks.set(el, record)
     }
-    try {
-      const current = style.getPropertyValue('mask-image')
-      if (record.desired !== mask || current !== record.writtenMask) {
-        style.setProperty('-webkit-mask-image', mask)
-        style.setProperty('mask-image', mask)
-        record.writtenMask = style.getPropertyValue('mask-image') || mask
-        record.writtenWebkit = style.getPropertyValue('-webkit-mask-image') || mask
-        record.desired = mask
-      }
-    } catch {
-      return
+    const current = style.getPropertyValue('mask-image')
+    if (record.desired !== mask || current !== record.writtenMask) {
+      style.setProperty('-webkit-mask-image', mask)
+      style.setProperty('mask-image', mask)
+      record.writtenMask = style.getPropertyValue('mask-image') || mask
+      record.writtenWebkit = style.getPropertyValue('-webkit-mask-image') || mask
+      record.desired = mask
     }
     marked.add(el)
     seen.add(el)
@@ -266,7 +240,7 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
 
   const walkChildren = (parent: Element, ctx: WalkContext): void => {
     const children = parent.children
-    if (children.length > 24) {
+    if (children.length > CHILD_SCAN_THRESHOLD) {
       let lo = 0
       let hi = children.length
       let ordered = true
@@ -300,25 +274,14 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
   }
 
   const walk = (el: Element, ctx: WalkContext): void => {
-    if (el === ctx.seat || el.contains(ctx.seat) || ctx.seat.contains(el)) return
-    let rect: DOMRect
-    try {
-      rect = el.getBoundingClientRect()
-    } catch {
-      return
-    }
+    const rect = el.getBoundingClientRect()
     if (rect.height > 0.5) {
       if (rect.bottom <= ctx.fadeStart + 0.5) return
       if (rect.top >= ctx.limitBottom) return
     }
-    let cs: CSSStyleDeclaration | null = null
-    try {
-      cs = win ? win.getComputedStyle(el) : getComputedStyle(el)
-    } catch {
-      cs = null
-    }
-    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return
-    if (cs && cs.display === 'contents') {
+    const cs = win ? win.getComputedStyle(el) : getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden') return
+    if (cs.display === 'contents') {
       walkChildren(el, ctx)
       return
     }
@@ -348,26 +311,18 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
     if (resizeObserver) {
       for (const el of [target.scroller, target.flow, target.seat]) {
         if (observed.has(el)) continue
-        try {
-          resizeObserver.observe(el)
-          observed.add(el)
-        } catch {
-          /* observe() can reject detached nodes in tests */
-        }
+        resizeObserver.observe(el)
+        observed.add(el)
       }
     }
     if (typeof MutationObserver === 'function' && !flowObservers.has(target.flow)) {
       const observer = new MutationObserver(() => schedule())
-      try {
-        observer.observe(target.flow, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['hidden', 'style', 'class'],
-        })
-      } catch {
-        /* ignore */
-      }
+      observer.observe(target.flow, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['hidden', 'style', 'class'],
+      })
       flowObservers.set(target.flow, observer)
     }
   }
@@ -390,25 +345,17 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
       if (flowRect.bottom <= fadeStart + 0.5) continue
       const fadeEnd = fadeStart + fadePx
       const limitBottom = Math.max(scrollerRect.bottom, seatRect.bottom) + 1
-      walk(target.flow, { seat: target.seat, fadeStart, fadeEnd, limitBottom, seen })
+      walk(target.flow, { fadeStart, fadeEnd, limitBottom, seen })
     }
     for (const el of Array.from(observed)) {
       if (!el.isConnected) {
-        try {
-          resizeObserver?.unobserve(el)
-        } catch {
-          /* ignore */
-        }
+        resizeObserver?.unobserve(el)
         observed.delete(el)
       }
     }
     for (const [el, observer] of Array.from(flowObservers)) {
       if (!el.isConnected) {
-        try {
-          observer.disconnect()
-        } catch {
-          /* ignore */
-        }
+        observer.disconnect()
         flowObservers.delete(el)
       }
     }
@@ -417,31 +364,16 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
     }
     // Our own inline mask writes must not keep scheduling another frame.
     for (const observer of flowObservers.values()) {
-      try {
-        observer.takeRecords()
-      } catch {
-        /* ignore */
-      }
+      observer.takeRecords()
     }
-    try {
-      bodyObserver?.takeRecords()
-    } catch {
-      /* ignore */
-    }
+    bodyObserver?.takeRecords()
   }
 
   const onScroll = (event: Event): void => {
-    if (!active) return
     const target = event.target
     if (!(target instanceof Element)) return
     if (target.closest(HOST_SELECTORS.composerSeat)) return
-    if (target.matches(HOST_SELECTORS.conversationScroll) || target.closest(HOST_SELECTORS.conversationScroll)) {
-      schedule()
-    }
-  }
-
-  const onResize = (): void => {
-    schedule()
+    if (target.closest(HOST_SELECTORS.conversationScroll)) schedule()
   }
 
   const install = (): void => {
@@ -465,20 +397,16 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
           }
         }
       })
-      try {
-        bodyObserver.observe(doc.body, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['data-content-phase'],
-        })
-      } catch {
-        /* ignore */
-      }
+      bodyObserver.observe(doc.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-content-phase'],
+      })
     }
     if (win) {
       win.addEventListener('scroll', onScroll, { capture: true, passive: true })
-      win.addEventListener('resize', onResize, { passive: true })
+      win.addEventListener('resize', schedule, { passive: true })
     }
   }
 
@@ -489,28 +417,16 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
     }
     if (win) {
       win.removeEventListener('scroll', onScroll, true)
-      win.removeEventListener('resize', onResize)
+      win.removeEventListener('resize', schedule)
     }
-    try {
-      resizeObserver?.disconnect()
-    } catch {
-      /* ignore */
-    }
+    resizeObserver?.disconnect()
     resizeObserver = null
     observed.clear()
     for (const observer of flowObservers.values()) {
-      try {
-        observer.disconnect()
-      } catch {
-        /* ignore */
-      }
+      observer.disconnect()
     }
     flowObservers.clear()
-    try {
-      bodyObserver?.disconnect()
-    } catch {
-      /* ignore */
-    }
+    bodyObserver?.disconnect()
     bodyObserver = null
     restoreAll()
   }
@@ -530,15 +446,12 @@ export function createComposerCutoff(doc: Document): ComposerCutoffHandle {
         uninstall()
       }
     },
-    syncNow,
     dispose(): void {
       if (disposed) return
       disposed = true
       if (active) {
         active = false
         uninstall()
-      } else {
-        restoreAll()
       }
     },
   }

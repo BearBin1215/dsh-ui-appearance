@@ -38,6 +38,14 @@ function maskOf(el: Element): string {
   return (el as HTMLElement).style.getPropertyValue('mask-image')
 }
 
+function settle(): Promise<void> {
+  return new Promise(resolve => { setTimeout(resolve, 30) })
+}
+
+function fakeCtx(): ConstructorParameters<typeof AppearanceApplier>[0] {
+  return { theme: { overrideTokens: () => () => {} } } as unknown as ConstructorParameters<typeof AppearanceApplier>[0]
+}
+
 function buildConversation(): {
   content: HTMLElement
   scroller: HTMLElement
@@ -121,12 +129,12 @@ describe('composer transcript cutoff', () => {
     expect(findCutoffTargets(document)).toHaveLength(0)
   })
 
-  it('masks leaf paint elements instead of ancestors of glass surfaces, then restores at the bottom', () => {
+  it('masks leaf paint elements instead of ancestors of glass surfaces, then restores at the bottom', async () => {
     const nodes = buildConversation()
     const handle = createComposerCutoff(document)
     try {
       handle.setActive(true)
-      handle.syncNow()
+      await settle()
 
       expect(maskOf(nodes.flow)).toBe('')
       expect(maskOf(nodes.above)).toBe('')
@@ -142,14 +150,16 @@ describe('composer transcript cutoff', () => {
       // Scrolled to the bottom: no transcript is behind the seat; all inline
       // masks must be returned to the host's original (empty) values.
       mockRect(nodes.flow, 100, 350, 700)
-      handle.syncNow()
+      nodes.scroller.dispatchEvent(new Event('scroll'))
+      await settle()
       for (const el of [nodes.textRow, nodes.code, nodes.hiddenRow, nodes.bubble, nodes.rowWithCode]) {
         expect(maskOf(el)).toBe('')
       }
 
       // Re-arming after a scroll up masks again; disabling restores everything.
       mockRect(nodes.flow, 100, 600, 700)
-      handle.syncNow()
+      nodes.scroller.dispatchEvent(new Event('scroll'))
+      await settle()
       expect(maskOf(nodes.textRow)).not.toBe('')
       handle.setActive(false)
       expect(maskOf(nodes.textRow)).toBe('')
@@ -161,12 +171,10 @@ describe('composer transcript cutoff', () => {
 
   it('is armed by translucent surfaces and restored when the plugin settings turn back to opaque', async () => {
     const nodes = buildConversation()
-    const remove = () => {}
-    const ctx = { theme: { overrideTokens: () => remove } } as unknown as ConstructorParameters<typeof AppearanceApplier>[0]
-    const applier = new AppearanceApplier(ctx)
+    const applier = new AppearanceApplier(fakeCtx())
     try {
       applier.apply(full({ surfaceAlpha: 0.5 }))
-      await new Promise(resolve => { setTimeout(resolve, 30) })
+      await settle()
       expect(document.documentElement.hasAttribute('data-dsw-translucent-surface')).toBe(true)
       expect(maskOf(nodes.textRow)).not.toBe('')
 
@@ -176,7 +184,7 @@ describe('composer transcript cutoff', () => {
       expect(maskOf(nodes.code)).toBe('')
 
       applier.apply(full({ backgroundImage: 'data:image/png;base64,AAAA' }))
-      await new Promise(resolve => { setTimeout(resolve, 30) })
+      await settle()
       expect(document.documentElement.hasAttribute('data-dsw-has-bg')).toBe(true)
       expect(maskOf(nodes.textRow)).not.toBe('')
       expect(maskOf(nodes.code)).not.toBe('')
@@ -184,6 +192,26 @@ describe('composer transcript cutoff', () => {
       applier.apply(full())
       expect(maskOf(nodes.textRow)).toBe('')
       expect(maskOf(nodes.code)).toBe('')
+    } finally {
+      applier.dispose()
+    }
+  })
+
+  it('dispose while masks are applied restores inline masks and removes the stylesheet', async () => {
+    const nodes = buildConversation()
+    const applier = new AppearanceApplier(fakeCtx())
+    try {
+      applier.apply(full({ surfaceAlpha: 0.5 }))
+      await settle()
+      expect(maskOf(nodes.textRow)).not.toBe('')
+      expect(maskOf(nodes.code)).not.toBe('')
+
+      applier.dispose()
+      expect(maskOf(nodes.textRow)).toBe('')
+      expect(maskOf(nodes.code)).toBe('')
+      expect(document.getElementById(STYLE_ID)).toBeNull()
+      expect(document.getElementById(BG_LAYER_ID)).toBeNull()
+      expect(document.documentElement.hasAttribute('data-dsw-translucent-surface')).toBe(false)
     } finally {
       applier.dispose()
     }
