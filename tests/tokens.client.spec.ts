@@ -372,20 +372,20 @@ describe('buildTokenOverrides', () => {
     expect(solidCustom['--dsw-alias-button-primary-hover']!.light).toBe('#6b94ec')
   })
 
-  it('inline code keeps a low-alpha brand tint so emphasized text stays visible', () => {
-    // Stock settings tint inline code with the host blue per mode.
+  it('keeps the host inline-code color by default and opts into a tint on explicit customization', () => {
+    // The untouched theme must leave the host's neutral code surface in place.
+    expect(buildTokenOverrides(full())['--dsw-alias-markdown-inline-code']).toBeUndefined()
     const stock = buildTokenOverrides(full({ surfaceAlpha: 0.6 }))
-    expect(stock['--dsw-alias-markdown-inline-code']!.light).toBe('rgba(65, 118, 230, 0.22)')
-    expect(stock['--dsw-alias-markdown-inline-code']!.dark).toBe('rgba(103, 158, 254, 0.22)')
+    expect(stock['--dsw-alias-markdown-inline-code']).toBeUndefined()
     // The user accent wins when set.
     const accented = buildTokenOverrides(full({ surfaceAlpha: 0.6, accent: '#ff0000' }))
     expect(accented['--dsw-alias-markdown-inline-code']!.light).toBe('rgba(255, 0, 0, 0.22)')
     // The emphasis alpha slider is honored.
     const tuned = buildTokenOverrides(full({ surfaceAlpha: 0.6, emphasisAlpha: 0.35 }))
     expect(tuned['--dsw-alias-markdown-inline-code']!.light).toBe('rgba(65, 118, 230, 0.35)')
-    // Explicit empty accent behaves the same as stock.
+    // An empty legacy accent behaves like the default when emphasis is unchanged.
     const legacyEmpty = buildTokenOverrides(full({ surfaceAlpha: 0.6, accent: '' }))
-    expect(legacyEmpty['--dsw-alias-markdown-inline-code']!.light).toBe('rgba(65, 118, 230, 0.22)')
+    expect(legacyEmpty['--dsw-alias-markdown-inline-code']).toBeUndefined()
     // Code blocks are absolute: opaque by default (independent of the panel).
     expect(stock['--dsw-alias-markdown-code-block']!.light).toBe('rgba(249, 250, 251, 1)')
   })

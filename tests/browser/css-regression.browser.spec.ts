@@ -24,6 +24,7 @@ const STOCK_HOST_CSS = `
   --dsw-alias-label-tertiary: #9ea3a8;
   --dsw-alias-label-primary-inverted: #fafaf9;
   --dsw-alias-label-primary-foreground: #fafaf9;
+  --dsw-alias-markdown-inline-code: #fafafa;
   --dsw-alias-brand-primary: #0f1115;
   --dsw-alias-state-business-primary: #4176e6;
   --dsw-alias-button-primary-fill: var(--dsw-alias-brand-primary);
@@ -105,6 +106,9 @@ button[class*="_info"] {
 .chat_bubble {
   background-color: var(--dsw-specific-bubble);
   color: var(--dsw-alias-label-primary);
+}
+.inline_code {
+  background-color: var(--dsw-alias-markdown-inline-code);
 }
 .tip_bubble[data-side] {
   background-color: var(--dsw-alias-tooltip-bg);
@@ -215,6 +219,7 @@ const FIXTURE_HTML = `<!doctype html>
           <button type="button" class="btn_primary global_primary">确定</button>
           <button type="button" class="btn_info global_info">信息</button>
           <div class="chat_bubble">User message</div>
+          <code class="inline_code">inline code</code>
           <label class="outside_switch">
             <input type="checkbox" class="_2vuxea_switchInput" checked />
             <span class="_2vuxea_switchTrack"><span class="_2vuxea_switchThumb outside_thumb_on"></span></span>
@@ -490,6 +495,18 @@ describe('Chromium CSS & contrast regressions', () => {
     expect(bg).toEqual({ r: 250, g: 250, b: 249, a: 1 })
     expect(fg).toEqual({ r: 15, g: 17, b: 21, a: 1 })
     expect(contrastRatio(toHex(fg), toHex(bg))).toBeGreaterThanOrEqual(7)
+  })
+
+  it('default inline code keeps the host neutral fill; a custom accent opts into the tint', async () => {
+    await renderFixture(page, applierBundleCode, full(), 'light')
+    expect(parseRgba((await readStyles(page, '.inline_code')).backgroundColor)).toEqual({
+      r: 250, g: 250, b: 250, a: 1,
+    })
+
+    await renderFixture(page, applierBundleCode, full({ accent: '#ff0000' }), 'light')
+    expect(parseRgba((await readStyles(page, '.inline_code')).backgroundColor)).toEqual({
+      r: 255, g: 0, b: 0, a: 0.22,
+    })
   })
 
   it('2. inputAlpha 0 keeps QuestionComposer 推荐 badge opaque (>= 4.5:1) while making composer send button transparent', async () => {

@@ -6,7 +6,7 @@
  * (one user color serves both palettes).
  */
 import type { ThemeTokenOverrides } from '@deepseek-ai/dsh-client-ui-theme/client'
-import type { AppearanceRole, AppearanceSettings } from '../appearance-settings.ts'
+import { DEFAULT_SETTINGS, type AppearanceRole, type AppearanceSettings } from '../appearance-settings.ts'
 import { contrastRatio, isHexColor, mixHex, withAlpha } from './color.ts'
 // Schema bounds live next to the settings document; re-exported here so the
 // slider caps and the persistence sanitizer share one source of truth.
@@ -842,9 +842,13 @@ export function buildTokenOverrides(settings: AppearanceSettings): ThemeTokenOve
     bakeAlpha('--dsw-alias-markdown-placeholder', undefined, undefined, flipLayer2[0], flipLayer2[1], codeAlpha)
   }
 
-  const inlineCodeBaseL = hasAccentL ? accentRole.light : '#4176e6'
-  const inlineCodeBaseD = hasAccentD ? accentRole.dark : '#679efe'
-  emit('--dsw-alias-markdown-inline-code', withAlpha(inlineCodeBaseL, emphasisAlpha), withAlpha(inlineCodeBaseD, emphasisAlpha))
+  // Preserve the host's neutral inline-code surface in the untouched default
+  // theme. A selected accent or a changed emphasis control opts into the tint.
+  if (hasAccentL || hasAccentD || emphasisAlpha !== DEFAULT_SETTINGS.emphasisAlpha) {
+    const inlineCodeBaseL = hasAccentL ? accentRole.light : '#4176e6'
+    const inlineCodeBaseD = hasAccentD ? accentRole.dark : '#679efe'
+    emit('--dsw-alias-markdown-inline-code', withAlpha(inlineCodeBaseL, emphasisAlpha), withAlpha(inlineCodeBaseD, emphasisAlpha))
+  }
 
   if (effectiveSidebarAlpha < 1) {
     bakeAlpha(
